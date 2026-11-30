@@ -61,6 +61,20 @@ The tests also use this file as the source of truth for `dashboard.yaml` (dashbo
 
 ### Definition Upgrades:
 
+#### 6.104.0
+
+The `Slides` component now supports two presentation engines: reveal.js (default) and [Marp](https://marp.app).
+The engine is chosen in the new `Slides Engine` field (option `SlidesEngine` of `SlidesCustomize`); when the option is not ticked or the field is empty, reveal.js is used, so existing dashboards keep working unchanged.
+
+```
+ALTERED
+Board > Component > [=Slides] SlidesCustomize : $[Classes,EndOfContentTrigger,SlidesEngine] $multiple $help[Select the defaults to change]
+$help['EndOfContentTrigger' to configure end of slides update. False if you want to ONLY SHOW contents]
+
+NEW
+Board > Component > [=Slides] SlidesCustomize > [=SlidesEngine] Slides Engine : $[Revealjs,Marp]
+```
+
 #### 6.102.0
 
 Added new field Link in `DashboardCustomize` group:
