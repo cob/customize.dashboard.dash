@@ -98,15 +98,8 @@ const ComponentsTemplates = {
         "SlidesCustomize": [{
             "SlidesClasses" : "",
             "ConcurrentScript":"",
-            "SlidesArg": [{}]
-        }]
-    },
-    "SlidesMarp": {
-        "MarpContent" : "",
-        "MarpSlidesCustomize": [{
-            "MarpSlidesClasses" : "",
-            "MarpConcurrentScript":"",
-            "MarpSlidesArg": [{}]
+            "SlidesArg": [{}],
+            "Slides Engine": ""
         }]
     },
     "ModalActivator" : {

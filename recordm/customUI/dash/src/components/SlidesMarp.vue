@@ -1,28 +1,19 @@
 <template>
-    <div :class="classes">
-        <div ref="deck" class="marp-deck rounded-md" :class="{ 'marp-overview': overview }" tabindex="0"
-            @keydown="onKey" @click="focusDeck">
-            <div ref="slides" class="marp-slides" v-html="rendered.html"></div>
-            <div v-if="!overview && total > 0" class="marp-controls">
-                <button :disabled="current === 0" @click.stop="go(current - 1)" aria-label="Slide anterior">&#8249;</button>
-                <span class="marp-counter">{{ current + 1 }} / {{ total }}</span>
-                <button :disabled="current >= total - 1" @click.stop="go(current + 1)" aria-label="Slide seguinte">&#8250;</button>
-            </div>
-        </div>
-        <div v-if="reachedEnd" :class="'items-center pt-[1vh]'">
-            <Waiting2 v-if="status === 'confirmingVisualization'" />
-            <button v-else v-on:click="confirmContentVisualization"
-                :class="[button_classes, { 'cursor-pointer': 'pointer' }]">
-                Mark as Seen
-            </button>
+    <div ref="deck" class="marp-deck rounded-md" :class="{ 'marp-overview': overview }" tabindex="0"
+        @keydown="onKey" @click="focusDeck">
+        <div ref="slides" class="marp-slides" v-html="rendered.html"></div>
+        <div v-if="!overview && total > 0" class="marp-controls">
+            <button :disabled="current === 0" @click.stop="go(current - 1)" aria-label="Slide anterior">&#8249;</button>
+            <span class="marp-counter">{{ current + 1 }} / {{ total }}</span>
+            <button :disabled="current >= total - 1" @click.stop="go(current + 1)" aria-label="Slide seguinte">&#8250;</button>
         </div>
     </div>
 </template>
 
 <script>
-// Slides com Marp (https://marp.app) em vez de reveal.js. Mesmo comportamento do componente
-// Slides: mostra o markdown como apresentação e, se houver MarpConcurrentScript, ao chegar ao
-// último slide mostra "Mark as Seen", que chama esse concurrent com os MarpSlidesArg.
+// Motor Marp (https://marp.app) do componente Slides ("Slides Engine" = Marp). Só mostra o
+// markdown; o "Mark as Seen" e o concurrent são do Slides. Com trackEnd, emite 'reached-end' ao
+// chegar ao último slide.
 // Teclado (com o deck focado): setas/PageUp/PageDown/espaço navegam, F ecrã inteiro,
 // O vista geral (clicar num slide salta para ele), Esc sai da vista geral / ecrã inteiro.
 // Temas: os do Marp (default, gaia, uncover) estão sempre disponíveis. Um tema próprio
@@ -32,9 +23,7 @@
 import { Marp } from '@marp-team/marp-core';
 import marpBrowser from '@marp-team/marp-core/browser';
 import axios from 'axios';
-import Waiting2 from './shared/Waiting2.vue';
-const concurrent_dir = "/integrationm/concurrent/"
-const loading_message = "# Loading Content"
+const LOADING_CONTENT = "# Loading Content" // igual no Slides, SlidesReveal e SlidesMarp
 const THEMES_URL = "/recordm/localresource/css/marp/"
 const BUILTIN_THEMES = ["default", "gaia", "uncover"]
 const themeCache = {} // nome -> Promise<css | null>, partilhado entre instâncias do componente
@@ -65,36 +54,19 @@ function loadTheme(name) {
 
 export default {
     props: {
-        component: Object,
+        content: String,
+        trackEnd: Boolean,
         refreshFlag: Number
     },
     data: () => ({
         current: 0,
         total: 0,
         overview: false,
-        reachedEnd: false,
-        status: "loading_component",
         browserHelper: undefined,
         styleEl: undefined,
         rendered: { html: "", css: "" },
         renderSeq: 0,
     }),
-    computed: {
-        options() { return (this.component['MarpSlidesCustomize'] || [])[0] || {}; },
-        classes() { return this.options['MarpSlidesClasses'] || ""; },
-        button_classes() {
-            return `transition ease-in-out duration-300
-            rounded-md border border-green-600 border-2 border-gray-600
-            shadow-sm transform hover:translate-x-0.5 p-2 bg-emerald-300 hover:bg-emerald-500`;
-        },
-        markdownContent: {
-            get() { return this.component["MarpContent"] || loading_message; },
-            set(newValue) { this.component['MarpContent'] = newValue; }
-        },
-        concurrentScript() { return this.options["MarpConcurrentScript"]; },
-        concurrentArgs() { return this.options['MarpSlidesArg'] || []; },
-        hasConcurrent() { return !!(this.concurrentScript && this.concurrentScript.trim() !== ""); }
-    },
     methods: {
         slideEls() {
             return this.$refs.slides ? Array.from(this.$refs.slides.querySelectorAll('svg[data-marpit-svg]')) : [];
@@ -107,7 +79,7 @@ export default {
             this.styleEl.textContent = this.rendered.css;
         },
         async prepare() {
-            const markdown = decodeEntities(this.markdownContent);
+            const markdown = decodeEntities(this.content || LOADING_CONTENT);
             const seq = ++this.renderSeq;
             // script:false -> o helper do browser é aplicado por nós (marpBrowser), sem <script> inline
             const marp = new Marp({ script: false });
@@ -131,9 +103,8 @@ export default {
             if (this.total === 0) return;
             this.current = Math.max(0, Math.min(index, this.total - 1));
             this.slideEls().forEach((el, i) => el.classList.toggle('marp-active', i === this.current));
-            if (this.hasConcurrent && this.current === this.total - 1 && !this.reachedEnd
-                && this.markdownContent !== loading_message) {
-                this.reachedEnd = true;
+            if (this.trackEnd && this.current === this.total - 1 && this.content !== LOADING_CONTENT) {
+                this.$emit('reached-end');
             }
         },
         focusDeck(e) {
@@ -167,38 +138,14 @@ export default {
             e.preventDefault();
             e.stopPropagation();
         },
-        closeModal() {
-            this.$emit('show-modal', undefined);
-        },
-        callConcurrentScript() {
-            this.status = "confirmingVisualization";
-            let args = {};
-            args['myArguments'] = this.concurrentArgs.map(myArg => myArg['MarpSlidesArg']);
-            axios.post(concurrent_dir + this.concurrentScript, args).then(() => {
-                this.markdownContent = loading_message;
-                setTimeout(() => {
-                    this.$emit('refresh');
-                    this.closeModal();
-                }, 1500);
-            }).catch(e => {
-                throw (e);
-            });
-        },
-        confirmContentVisualization() {
-            this.callConcurrentScript()
-        },
     },
     watch: {
-        markdownContent(newContent, oldContent) {
-            if (oldContent != newContent && newContent.trim() != "" && newContent != loading_message) {
-                this.reachedEnd = false;
-                this.status = "loaded";
+        content(newContent, oldContent) {
+            if (oldContent != newContent && newContent.trim() != "" && newContent != LOADING_CONTENT) {
                 this.prepare();
             }
         },
         refreshFlag() {
-            this.reachedEnd = false;
-            this.status = "loaded";
             this.prepare();
         }
     },
@@ -208,8 +155,7 @@ export default {
     beforeDestroy() {
         if (this.browserHelper) this.browserHelper.cleanup();
         if (this.styleEl) this.styleEl.remove();
-    },
-    components: { Waiting2 }
+    }
 }
 </script>
 
