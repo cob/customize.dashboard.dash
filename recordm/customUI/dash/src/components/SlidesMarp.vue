@@ -11,45 +11,65 @@
 </template>
 
 <script>
-// Motor Marp (https://marp.app) do componente Slides ("Slides Engine" = Marp). Só mostra o
-// markdown; o "Mark as Seen" e o concurrent são do Slides. Com trackEnd, emite 'reached-end' ao
-// chegar ao último slide.
-// Teclado (com o deck focado): setas/PageUp/PageDown/espaço navegam, F ecrã inteiro,
-// O vista geral (clicar num slide salta para ele), Esc sai da vista geral / ecrã inteiro.
-// Temas: os do Marp (default, gaia, uncover) estão sempre disponíveis. Um tema próprio
-// (front-matter "theme: <nome>") é lido de recordm/customUI/css/marp/<nome>.css, servido em
-// THEMES_URL/<nome>.css, e registado antes de renderizar. Não está nos imports de
-// customizations.css: o CSS de um tema Marp estiliza section/h1/table... e estragaria o RecordM.
+// Motor Marp (https://marp.app) do componente Slides.
+// O "Mark as Seen" e o concurrent ficam no Slides. Aqui só se avisa com 'reached-end'.
+// Um tema próprio vem de /recordm/localresource/css/marp/<nome>.css.
+// Não se importa no customizations.css: o tema estiliza section, h1, table... e estragaria o RecordM.
 import { Marp } from '@marp-team/marp-core';
 import marpBrowser from '@marp-team/marp-core/browser';
 import axios from 'axios';
-const LOADING_CONTENT = "# Loading Content" // igual no Slides, SlidesReveal e SlidesMarp
+const LOADING_CONTENT = "# Loading Content" // igual ao loading_message do Slides
 const THEMES_URL = "/recordm/localresource/css/marp/"
-const BUILTIN_THEMES = ["default", "gaia", "uncover"]
-const themeCache = {} // nome -> Promise<css | null>, partilhado entre instâncias do componente
 
-// O template do dashboard é compilado com Handlebars, que escapa o valor de {{campo}} como HTML
-// (&lt; &quot; &#x60; ...). O Slides (reveal) não sofre porque insere o texto numa <textarea>;
-// aqui desfaz-se o escape antes de dar o markdown ao Marp.
+// O bloco entre as duas primeiras linhas "---" no início do markdown.
+const FRONT_MATTER = /^---\n([\s\S]*?)\n---/
+const THEME_LINE = /^theme:(.*)$/m
+
+// O Handlebars escapa o markdown como HTML (&lt;, &quot;...). O Marp precisa do texto original.
 function decodeEntities(text) {
     const el = document.createElement('textarea');
     el.innerHTML = text;
     return el.value;
 }
 
-function themeName(markdown) {
-    const fm = /^\s*---\s*\n([\s\S]*?)\n---/.exec(markdown || "")
-    const m = fm && /^theme:\s*["']?([\w-]+)["']?\s*$/m.exec(fm[1])
-    return m ? m[1] : null
+// O Marp ignora um tema que não conhece. Por isso lemos o nome antes de renderizar.
+function readThemeName(markdown) {
+    const frontMatter = FRONT_MATTER.exec(markdown.trim())
+    if (!frontMatter) return null
+    const themeLine = THEME_LINE.exec(frontMatter[1])
+    if (!themeLine) return null
+    return themeLine[1].trim().replace(/["']/g, "")
 }
 
-function loadTheme(name) {
-    if (!themeCache[name]) {
-        themeCache[name] = axios.get(THEMES_URL + name + ".css", { responseType: "text" })
-            .then(res => res.data)
-            .catch(e => { console.warn("SlidesMarp: tema '" + name + "' não encontrado em " + THEMES_URL, e); return null })
+// Partilhado por todos os slides da página: cada tema é pedido uma só vez.
+const themeRequests = {}
+
+function fetchThemeCss(name) {
+    if (!themeRequests[name]) {
+        themeRequests[name] = axios.get(THEMES_URL + name + ".css", { responseType: "text" })
+            .then(response => response.data)
+            .catch(() => {
+                console.warn(`SlidesMarp: o tema "${name}" não existe em ${THEMES_URL}`)
+                return null
+            })
     }
-    return themeCache[name]
+    return themeRequests[name]
+}
+
+// Sem tema próprio, o Marp usa o default.
+async function createMarp(markdown) {
+    // script:false porque o marpBrowser é aplicado à mão, sem <script> inline.
+    const marp = new Marp({ script: false })
+    const theme = readThemeName(markdown)
+    if (theme && !marp.themeSet.has(theme)) {
+        const css = await fetchThemeCss(theme)
+        try {
+            if (css) marp.themeSet.add(css)
+        } catch (e) {
+            console.warn(`SlidesMarp: o tema "${theme}" tem de começar por /* @theme ${theme} */`)
+        }
+    }
+    return marp
 }
 
 export default {
@@ -80,15 +100,10 @@ export default {
         },
         async prepare() {
             const markdown = decodeEntities(this.content || LOADING_CONTENT);
-            const seq = ++this.renderSeq;
-            // script:false -> o helper do browser é aplicado por nós (marpBrowser), sem <script> inline
-            const marp = new Marp({ script: false });
-            const theme = themeName(markdown);
-            if (theme && !BUILTIN_THEMES.includes(theme)) {
-                const css = await loadTheme(theme);
-                if (css) marp.themeSet.add(css);
-            }
-            if (seq !== this.renderSeq) return; // entretanto chegou outro conteúdo
+            const renderId = ++this.renderSeq;
+            const marp = await createMarp(markdown);
+            // Enquanto o tema carregava, pode ter chegado outro conteúdo.
+            if (renderId !== this.renderSeq) return;
             this.rendered = marp.render(markdown);
             this.applyStyle();
             this.$nextTick(() => {
