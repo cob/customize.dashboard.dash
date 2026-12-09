@@ -1,15 +1,10 @@
 
 <template>
     <div :class="classes">
-        <div class="reveal aspect-video rounded-md" :id="slide_id">
-            <div class="slides">
-                <section ref="markdownContent" data-markdown>
-                    <textarea data-template data-separator="---" data-separator-vertical="^--">
-                    {{ this.markdownContent }}
-                </textarea>
-                </section>
-            </div>
-        </div>
+        <SlidesMarp v-if="engine === 'Marp'" :content="markdownContent" :trackEnd="hasConcurrent"
+            :refreshFlag="refreshFlag" @reached-end="reachedEnd = true" />
+        <SlidesReveal v-else :content="markdownContent" :trackEnd="hasConcurrent"
+            :refreshFlag="refreshFlag" @reached-end="reachedEnd = true" />
         <div v-if="reachedEnd" :class="'items-center pt-[1vh]'">
             <Waiting2 v-if="status === 'confirmingVisualization' " />
             <button v-else  v-on:click="confirmContentVisualization"
@@ -21,12 +16,13 @@
 </template>
 
 <script>
-import Reveal from 'reveal.js';
-import Markdown from 'reveal.js/plugin/markdown/markdown.esm.js';
+// O campo "Slides Engine" escolhe o motor: Marp, ou Revealjs (default, também quando vazio)
+import SlidesReveal from './SlidesReveal.vue';
+import SlidesMarp from './SlidesMarp.vue';
 import axios from 'axios';
 import Waiting2 from './shared/Waiting2.vue';
 const concurrent_dir = "/integrationm/concurrent/"
-const loading_message = "### Loading Content"
+const loading_message = "# Loading Content" // igual no SlidesReveal e no SlidesMarp
 
 export default {
     props: {
@@ -35,12 +31,12 @@ export default {
     },
     data: () => ({
         reachedEnd: false,
-        myDeck: undefined,
         status: "loading_component",
     }),
     computed: {
         options() { return this.component['SlidesCustomize'][0]; },
         classes() { return this.options['SlidesClasses'] || ""; },
+        engine() { return this.options['Slides Engine'] === "Marp" ? "Marp" : "Revealjs"; },
         button_classes() {
             return `transition ease-in-out duration-300 
             rounded-md border border-green-600 border-2 border-gray-600 
@@ -55,21 +51,11 @@ export default {
                 this.component['Content'] = newValue;
             }
         },
-        // Used for multiple presentations compatibility in same page if necessary
-        slide_id() { return "slidesId-" + Date.now().toString() + (Math.random() + 1).toString(36).substring(7); },
         concurrentScript() { return this.component["SlidesCustomize"][0]["ConcurrentScript"]; },
-        concurrentArgs() { return this.component['SlidesCustomize'][0]['SlidesArg'] || {}; }
+        concurrentArgs() { return this.component['SlidesCustomize'][0]['SlidesArg'] || {}; },
+        hasConcurrent() { return !!(this.concurrentScript && this.concurrentScript.trim() !== ""); }
     },
     methods: {        
-        destroyReveal() {
-            try {
-                if (this.myDeck) {
-                    this.myDeck.destroy();
-                }
-            } catch(e) {
-                this.myDeck = undefined
-            }
-        },  
         closeModal() {
             this.$emit('show-modal', undefined);
         },
@@ -89,36 +75,6 @@ export default {
                 throw (e);
             });
         },
-        prepareReveal() {
-            this.destroyReveal()
-            // Reveal does DOM manipulation, so we need to "recreate" the original
-            // DOM structure so that Reveal can find it, and re-parse and create
-            // the presentation with the actual markdown content
-            const markdownContainer = document.getElementById(this.slide_id);
-            markdownContainer.innerHTML = `<div class="slides">
-                <section ref="markdownContent" data-markdown>
-                    <textarea data-template data-separator="---" data-separator-vertical="^--">
-                        ${this.markdownContent}
-                    </textarea>
-                </section>`;
-            let q_selector = "#" + this.slide_id;
-            this.myDeck = new Reveal(document.querySelector(q_selector), {
-                plugins: [Markdown],
-            });
-            // sanity check
-            if (this.concurrentScript && this.concurrentScript !== null && this.concurrentScript.trim() !== "") {
-                this.myDeck.on('slidetransitionend', event => {
-                    if (this.myDeck.getProgress() == 1 && !this.reachedEnd) {
-                        this.reachedEnd = true;
-                    }
-                });
-            }
-            this.myDeck.initialize({
-                embedded: true,
-                slideNumber: 'h/v',
-                keyboardCondition: 'focused'
-            });
-        },
         // Confirm content visualization
         confirmContentVisualization() {
             this.callConcurrentScript()
@@ -127,37 +83,15 @@ export default {
     watch: {
         markdownContent(newContent, oldContent) {
             if (oldContent != newContent && newContent.trim() != "" && newContent != loading_message) {
-                this.prepareReveal();
                 this.status = "loaded";
                 this.reachedEnd = false;
             }
         },
         refreshFlag() {
-            this.prepareReveal();
             this.status = "loaded";
             this.reachedEnd = false;
         }
     },
-    mounted() {
-        this.prepareReveal();
-    },
-    beforeDestroy() {
-        this.destroyReveal()
-    },
-    components: { Waiting2 }
+    components: { Waiting2, SlidesReveal, SlidesMarp }
 }
 </script>
-
-<style>
-@import url('~reveal.js/dist/reveal.css');
-@import url('~reveal.js/dist/theme/moon.css');
-
-.slide-number {
-    z-index: 2;
-}
-
-.controls {
-    z-index: 2;
-}
-</style>
-

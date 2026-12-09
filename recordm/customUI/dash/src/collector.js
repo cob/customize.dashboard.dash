@@ -98,7 +98,8 @@ const ComponentsTemplates = {
         "SlidesCustomize": [{
             "SlidesClasses" : "",
             "ConcurrentScript":"",
-            "SlidesArg": [{}]
+            "SlidesArg": [{}],
+            "Slides Engine": ""
         }]
     },
     "ModalActivator" : {
